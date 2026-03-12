@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>Space War: Multi-Boss Fixed</title>
+    <style>
+        body { margin: 0; background: #050510; display: flex; justify-content: center; align-items: center; height: 100vh; color: white; font-family: 'Courier New', sans-serif; overflow: hidden; }
+        #gameContainer { position: relative; border: 3px solid #444; }
+        canvas { background: #000; display: block; }
+        .ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; background: rgba(0,0,0,0.85); z-index: 10; }
+        .hud { position: absolute; top: 10px; width: 100%; display: flex; justify-content: space-around; font-size: 18px; z-index: 5; text-shadow: 2px 2px #000; pointer-events: none; }
+        button { padding: 15px 40px; font-size: 20px; cursor: pointer; background: #0066ff; color: white; border: none; border-radius: 5px; margin-top: 20px; }
+        button:hover { background: #00a2ff; }
+        #msg { font-size: 36px; color: #00d2ff; margin-bottom: 10px; }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <div id="gameContainer">
+        <div class="hud">
+            <div>Score: <span id="score">0</span></div>
+            <div>HP: <span id="hp">4</span></div>
+            <div>Stage: <span id="stage">1</span></div>
+        </div>
+
+        <div id="ui" class="ui-layer">
+            <div id="msg">SPACE WAR</div>
+            <div id="subMsg" style="color: #aaa;">Arrow Keys to Move / Space to Shoot</div>
+            <button id="mainBtn">START GAME</button>
+        </div>
+
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = 500;
+    canvas.height = 800;
+
+    let score = 0, hp = 4, stage = 1, isRunning = false;
+    let targetScore = 300;
+    let player = { x: 230, y: 700, w: 40, h: 45, speed: 3.5 };
+    let bullets = [], enemies = [], bosses = [], stars = [], keys = {};
+    let animationId; // 루프 관리용 ID
+
+    // 별 배경 생성
+    for(let i=0; i<80; i++) stars.push({x: Math.random()*canvas.width, y: Math.random()*canvas.height, size: Math.random()*2, speed: Math.random()*1 + 0.5});
+
+    function drawPlayer() {
+        ctx.fillStyle = '#00d2ff';
+        ctx.beginPath();
+        ctx.moveTo(player.x + 20, player.y);
+        ctx.lineTo(player.x, player.y + 40);
+        ctx.lineTo(player.x + 20, player.y + 30);
+        ctx.lineTo(player.x + 40, player.y + 40);
+        ctx.fill();
+    }
+
+    function spawnBosses() {
+        bosses = [];
+        for(let i=0; i < stage; i++) {
+            bosses.push({
+                x: (canvas.width / (stage + 1)) * (i + 1) - 40,
+                y: -80 - (i * 60),
+                w: 80, h: 50,
+                hp: 20 + (stage * 10), maxHp: 20 + (stage * 10),
+                dir: i % 2 === 0 ? 1 : -1,
+                speed: 1.2
+            });
+        }
+    }
+
+    function update() {
+        if(!isRunning) return;
+
+        stars.forEach(s => { s.y += s.speed; if(s.y > canvas.height) s.y = 0; });
+
+        if (keys['ArrowLeft'] && player.x > 0) player.x -= player.speed;
+        if (keys['ArrowRight'] && player.x < canvas.width - player.w) player.x += player.speed;
+        
+        if (keys['Space']) {
+            if (bullets.length === 0 || bullets[bullets.length - 1].y < player.y - 50) {
+                bullets.push({ x: player.x + player.w/2 - 2, y: player.y, w: 4, h: 12 });
+            }
+        }
+
+        bullets.forEach((b, i) => { 
+            b.y -= 5;
+            if (b.y < 0) bullets.splice(i, 1); 
+        });
+
+        if (bosses.length === 0) {
+            if (Math.random() < 0.02) enemies.push({ x: Math.random()*(canvas.width-30), y: -30, w: 30, h: 30 });
+            if (score >= targetScore) spawnBosses();
+        } else {
+            bosses.forEach((b, bi) => {
+                if(b.y < 70) b.y += 0.5;
+                b.x += b.speed * b.dir;
+                if(b.x <= 0 || b.x + b.w >= canvas.width) b.dir *= -1;
+
+                bullets.forEach((bul, bui) => {
+                    if (bul.x < b.x + b.w && bul.x + bul.w > b.x && bul.y < b.y + b.h && bul.y + bul.h > b.y) {
+                        bullets.splice(bui, 1); b.hp--;
+                        if(b.hp <= 0) {
+                            score += 100;
+                            updateHUD();
+                        }
+                    }
+                });
+            });
+            bosses = bosses.filter(b => b.hp > 0);
+            if (bosses.length === 0) pauseForNextStage();
+        }
+
+        enemies.forEach((en, ei) => {
+            en.y += 2;
+            if (player.x < en.x + en.w && player.x + player.w > en.x && player.y < en.y + en.h && player.y + player.h > en.y) {
+                enemies.splice(ei, 1); hp--; updateHUD();
+                if(hp <= 0) endGame();
+            }
+            bullets.forEach((b, bi) => {
+                if (b.x < en.x+en.w && b.x+b.w > en.x && b.y < en.y+en.h && b.y+b.h > en.y) {
+                    enemies.splice(ei, 1); bullets.splice(bi, 1); score += 20; updateHUD();
+                }
+            });
+            if (en.y > canvas.height) enemies.splice(ei, 1);
+        });
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "white"; stars.forEach(s => ctx.fillRect(s.x, s.y, s.size, s.size));
+        drawPlayer();
+        ctx.fillStyle = '#00ffff'; bullets.forEach(b => ctx.fillRect(b.x, b.y, b.w, b.h));
+        ctx.fillStyle = '#ff4466'; enemies.forEach(en => ctx.fillRect(en.x, en.y, en.w, en.h));
+        bosses.forEach(b => {
+            ctx.fillStyle = '#9900ff'; ctx.fillRect(b.x, b.y, b.w, b.h);
+            ctx.fillStyle = 'red'; ctx.fillRect(b.x, b.y - 10, (b.hp / b.maxHp) * b.w, 5);
+        });
+
+        if(isRunning) {
+            update();
+            animationId = requestAnimationFrame(draw);
+        }
+    }
+
+    function updateHUD() {
+        document.getElementById('score').innerText = score;
+        document.getElementById('hp').innerText = hp;
+        document.getElementById('stage').innerText = stage;
+    }
+
+    function pauseForNextStage() {
+        isRunning = false;
+        cancelAnimationFrame(animationId);
+        document.getElementById('ui').classList.remove('hidden');
+        document.getElementById('msg').innerText = `STAGE ${stage} CLEAR!`;
+        document.getElementById('mainBtn').innerText = "GO NEXT STAGE";
+    }
+
+    function endGame() {
+        isRunning = false;
+        cancelAnimationFrame(animationId);
+        document.getElementById('ui').classList.remove('hidden');
+        document.getElementById('msg').innerText = "GAME OVER";
+        document.getElementById('mainBtn').innerText = "RESTART";
+        stage = 1; score = 0; hp = 4;
+    }
+
+    document.getElementById('mainBtn').addEventListener('click', () => {
+        if(document.getElementById('mainBtn').innerText === "GO NEXT STAGE") {
+            stage++;
+            targetScore = score + 400;
+        } else { // START 또는 RESTART
+            score = 0; hp = 4; stage = 1; targetScore = 300;
+        }
+        
+        enemies = []; bullets = []; bosses = [];
+        player.x = 230;
+        updateHUD();
+        document.getElementById('ui').classList.add('hidden');
+        
+        // 중요: 이전 루프를 완전히 끄고 새로 시작
+        isRunning = true;
+        cancelAnimationFrame(animationId);
+        draw();
+    });
+
+    window.addEventListener('keydown', e => keys[e.code] = true);
+    window.addEventListener('keyup', e => keys[e.code] = false);
+
+    // 초기 화면
+    ctx.fillStyle = "black"; ctx.fillRect(0,0,500,800);
+</script>
+</body>
+</html>
